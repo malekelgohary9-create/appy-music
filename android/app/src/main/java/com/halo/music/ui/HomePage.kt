@@ -127,36 +127,6 @@ internal fun SongPages(songs: List<Song>, data: PageData, onPlay: (Int) -> Unit)
     }
 }
 
-@Composable
-private fun PickCard(pick: Pick, index: Int, row: LazyListState) {
-    val lead = pick.covers.first()
-    val colors by rememberCoverColors(lead)
-    val calm = LocalCalm.current
-    Column(Modifier.width(252.dp)) {
-        Label(pick.reason, Type.Callout, palette.dim, Modifier.padding(bottom = 7.dp))
-        Column(Modifier.clip(RoundedRectangle(16.dp)).background(colors.base).press { pick.open() }) {
-            Box(Modifier.fillMaxWidth().aspectRatio(1f).clipToBounds()) {
-                // The picture lags a little behind its card as the row moves, which gives it depth.
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    if (calm) return@graphicsLayer
-                    val x = row.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.offset ?: 0
-                    scaleX = 1.14f; scaleY = 1.14f
-                    translationX = (-x * 0.07f).coerceIn(-size.width * 0.07f, size.width * 0.07f)
-                }) {
-                    if (pick.covers.size == 4) Column {
-                        pick.covers.chunked(2).forEach { pair -> Row(Modifier.weight(1f)) { pair.forEach { Cover(it, Artwork.CARD, Modifier.weight(1f).fillMaxSize(), 0.dp, false) } } }
-                    } else Cover(lead, Artwork.CARD, Modifier.fillMaxSize(), 0.dp, false)
-                }
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to colors.base)))
-            }
-            Column(Modifier.fillMaxWidth().height(86.dp).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Label(pick.title, Type.Headline, Color.White)
-                Label(pick.about, Type.Callout, Color.White.copy(alpha = 0.7f), lines = 2, align = TextAlign.Center)
-            }
-        }
-    }
-}
-
 /** The shape of a page before it has arrived, with light passing over it. */
 @Composable
 internal fun Skeleton(short: Boolean = false) {
