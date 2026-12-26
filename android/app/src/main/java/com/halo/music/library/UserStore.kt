@@ -16,7 +16,11 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 @Serializable
-data class Playlist(val id: Long, val name: String, val songs: List<Long> = emptyList(), val createdAt: Long = 0)
+data class Playlist(val id: Long, val name: String, val songs: List<Long> = emptyList(), val createdAt: Long = 0,
+    /** Set when the playlist mirrors one on Spotify. */
+    val spotifyId: String? = null,
+    /** Which song here stands for which Spotify track, so a sync only searches for new ones. */
+    val spotifyKeys: Map<String, Long> = emptyMap())
 
 /**
  * Every knob on the glass. The defaults are the iOS 26 tab bar as Dm-code-prog/liquid-glass
@@ -74,7 +78,7 @@ data class Settings(
     val glass: GlassLook = GlassLook(),
     /** How the covers change over in a mix: 0 oil lens, 1 dissolve, 2 slide, 3 flip. */
     val mixCover: Int = 0,
-    val mixAmbient: Boolean = true,
+    val mixAmbient: Boolean = false,
     /** 0 follows the phone, 1 light, 2 dark. */
     val theme: Int = 0,
     /** Colours the listener chose, by part of the app, as ARGB. */
@@ -84,13 +88,15 @@ data class Settings(
     /** The big cover: 0 square, 1 a turning record. */
     val coverShape: Int = 0,
     val coverCorner: Float = 16f,
-    val beatPulse: Boolean = true,
+    val beatPulse: Boolean = false,
     val marquee: Boolean = true,
     val tabLabels: Boolean = true,
     val startTab: Int = 0,
     val gridColumns: Int = 2,
     val lyricSize: Float = 1f,
     val lyricBlur: Boolean = true,
+    /** An Arabic line under each lyric line. */
+    val translateLyrics: Boolean = true,
     val lyricsOffsetMs: Int = 0,
     /** Prefer a source that times every word over one that answers sooner. */
     val wordLyrics: Boolean = true,
@@ -99,11 +105,11 @@ data class Settings(
     /** What older versions had in place of the switches below; [untangled] turns it into them. */
     val performance: Boolean = false,
     /** Now Playing's background drifts, rather than holding still. */
-    val movingBackdrop: Boolean = true,
+    val movingBackdrop: Boolean = false,
     /** Lyrics fill word by word, on every frame. */
     val lyricMotion: Boolean = true,
     /** 0 full, 3 optimised for middling phones, 1 light, 2 off. */
-    val glassMode: Int = 0,
+    val glassMode: Int = 1,
     /** Effects step down by themselves while frames are being dropped, and come back when there is room. */
     val autoOptimise: Boolean = true,
     /** The first, full liquid glass stays, whatever else Auto Optimise lightens. */
@@ -115,9 +121,9 @@ data class Settings(
     /** JioSaavn's catalogue in Search. Its songs play from YouTube Music or a lossless source. */
     val jioSaavn: Boolean = true,
     /** Asks the project's page now and then whether there is a newer version. */
-    val updateCheck: Boolean = true,
+    val updateCheck: Boolean = false,
     /** 0 floating capsule with Search beside it, 4 the first one, with all five tabs in the capsule, 1 a normal solid bar across the foot of the screen, with no glass at all, 2 the same bar frosted, 3 a solid floating pill. */
-    val dock: Int = 0,
+    val dock: Int = 1,
     val reduceMotion: Boolean = false,
     val blurEdges: Boolean = true,
     val highRefresh: Boolean = true,
@@ -139,7 +145,7 @@ data class Settings(
     val equalizer: Boolean = false,
     /** YouTube Music, online lyrics and Canvas. */
     val online: Boolean = true,
-    val onlineCanvas: Boolean = true,
+    val onlineCanvas: Boolean = false,
     val canvasOnMobile: Boolean = false,
     /** YouTube Music's sound on each kind of connection: 0 low, 2 normal, 1 high, 3 lossless from the listener's own sources. */
     val wifiQuality: Int = 1,
@@ -311,6 +317,14 @@ class UserStore(context: Context, scope: CoroutineScope) {
         val id = System.currentTimeMillis()
         _data.update { it.copy(playlists = it.playlists + Playlist(id, name, songs, id)) }
         return id
+    }
+
+    fun linkSpotify(playlist: Long, spotifyId: String, keys: Map<String, Long>) = edit(playlist) { it.copy(spotifyId = spotifyId, spotifyKeys = keys) }
+
+    /** Takes Spotify's order and contents. Songs the listener added here by hand stay at the end. */
+    fun syncPlaylist(playlist: Long, keys: Map<String, Long>, ordered: List<Long>) = edit(playlist) {
+        val fromSpotify = it.spotifyKeys.values.toSet()
+        it.copy(songs = (ordered + it.songs.filter { s -> s !in fromSpotify }).distinct(), spotifyKeys = keys)
     }
 
     fun addToPlaylist(playlist: Long, songs: List<Long>) = edit(playlist) { it.copy(songs = it.songs + (songs - it.songs.toSet())) }

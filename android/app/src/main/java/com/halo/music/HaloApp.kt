@@ -66,8 +66,42 @@ class HaloApp : Application() {
     val importing: StateFlow<Importing?> = _importing
     private val busyImporting get() = _importing.value?.part?.let { it < 1f } == true
 
-    fun importSpotify(list: SpotifyList) = bring(list.name, toApp = true, toYouTube = false) {
+    fun importSpotify(list: SpotifyList) {
+        // Already here: bring it up to date rather than making a second copy.
+        if (store.data.value.playlists.any { it.spotifyId == list.id }) { scope.launch { syncSpotify() }; return }
+        bring(list.name, toApp = true, toYouTube = false, spotifyId = list.id) {
         LinkedList("Spotify", list.name, (if (spotifyWeb.signedIn.value) spotifyWeb.tracks(list.id) else spotify.tracks(list.id)).map { LinkedTrack(it.title, it.artist, it.durationMs) })
+        }
+    }
+
+    private val syncing = kotlinx.coroutines.sync.Mutex()
+    private fun key(t: LinkedTrack) = "${t.title}|${t.artist}|${t.durationMs}"
+
+    /** Brings every mirrored playlist in line with Spotify. Only new tracks are searched for. */
+    suspend fun syncSpotify() {
+        if (!store.data.value.settings.online || busyImporting || !syncing.tryLock()) return
+        try {
+            for (list in store.data.value.playlists.filter { it.spotifyId != null }) {
+                try {
+                    val id = list.spotifyId ?: continue
+                    val tracks = (if (spotifyWeb.signedIn.value) spotifyWeb.tracks(id) else spotify.tracks(id)).map { LinkedTrack(it.title, it.artist, it.durationMs) }
+                    // An empty answer is more likely a fault than an emptied playlist: keep what is here.
+                    if (tracks.isEmpty()) continue
+                    val fresh = tracks.filter { key(it) !in list.spotifyKeys }
+                    val looked = if (fresh.isEmpty()) emptyList() else PlaylistLink.match(fresh, youtube::search) { _, _, _ -> }
+                    val found = looked.mapNotNull { it.song }
+                    store.remember(found)
+                    val added = fresh.indices.mapNotNull { i -> looked[i].song?.let { key(fresh[i]) to it.id } }.toMap()
+                    val wanted = tracks.map(::key)
+                    val keys = (list.spotifyKeys + added).filterKeys { it in wanted.toSet() }
+                    store.syncPlaylist(list.id, keys, wanted.mapNotNull { keys[it] })
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("SpotifySync", "Could not sync ${list.name}", e)
+                }
+            }
+        } finally { syncing.unlock() }
     }
 
     suspend fun spotifyLists(): List<SpotifyList> = if (spotifyWeb.signedIn.value) spotifyWeb.playlists() else spotify.playlists()
@@ -92,7 +126,7 @@ class HaloApp : Application() {
     fun importLink(list: LinkedList, name: String, toApp: Boolean, toYouTube: Boolean) = bring(name.ifBlank { list.name }, toApp, toYouTube) { list }
 
     /** Finds each song on YouTube Music, then saves the playlist here, in the listener's YouTube account, or both. */
-    private fun bring(name: String, toApp: Boolean, toYouTube: Boolean, read: suspend () -> LinkedList) {
+    private fun bring(name: String, toApp: Boolean, toYouTube: Boolean, spotifyId: String? = null, read: suspend () -> LinkedList) {
         if (busyImporting) return
         _importing.value = Importing(name, "Reading the playlist…", 0f)
         importJob = scope.launch {
@@ -105,7 +139,7 @@ class HaloApp : Application() {
                 if (found.isEmpty()) throw java.io.IOException(if (dropped > 0) "The connection dropped. Check the internet and try again." else "None of these songs are on YouTube Music.")
                 var made: Long? = null
                 val said = ArrayList<String>()
-                if (toApp) { store.remember(found); made = store.createPlaylist(name, found.map { it.id }); said += "Saved ${found.size} of ${tracks.size} songs in Appy Music." }
+                if (toApp) { store.remember(found); made = store.createPlaylist(name, found.map { it.id }); if (spotifyId != null) store.linkSpotify(made!!, spotifyId, tracks.indices.mapNotNull { i -> looked[i].song?.let { key(tracks[i]) to it.id } }.toMap()); said += "Saved ${found.size} of ${tracks.size} songs in Appy Music." }
                 if (toYouTube) {
                     _importing.value = Importing(name, "Saving to your YouTube account…", 0.99f)
                     said += try { google.createPlaylist(name, found.mapNotNull { it.remoteId }); "Added ${found.size} of ${tracks.size} songs to your YouTube account." }
@@ -146,6 +180,15 @@ class HaloApp : Application() {
         scope.launch {
             val catalog = library.catalog.first { it.loaded && it.byId.isNotEmpty() }
             player.restore(store.data.value.queue, catalog.byId)
+        }
+        // At most once every six hours, a little after the app is up.
+        scope.launch {
+            kotlinx.coroutines.delay(5_000)
+            val prefs = getSharedPreferences("sync", MODE_PRIVATE)
+            if (System.currentTimeMillis() - prefs.getLong("at", 0) < 6 * 3_600_000L) return@launch
+            if (store.data.value.playlists.none { it.spotifyId != null }) return@launch
+            syncSpotify()
+            prefs.edit().putLong("at", System.currentTimeMillis()).apply()
         }
     }
 

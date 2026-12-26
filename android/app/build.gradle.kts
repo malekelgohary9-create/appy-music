@@ -12,6 +12,8 @@ android {
 
     defaultConfig {
         applicationId = "com.appy.music"
+        // A separate app, so it installs beside the original.
+        applicationIdSuffix = ".mod"
         minSdk = 29
         targetSdk = 36
         // The three properties are for trying an update out against a test server; a release leaves them alone.

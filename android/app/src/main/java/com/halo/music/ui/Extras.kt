@@ -163,6 +163,7 @@ fun LooksPage(data: PageData) {
                     Toggle("Beat Pulse", "The cover moves with the beat Automix found.", s.beatPulse) { v -> edit { it.copy(beatPulse = v) } }
                     Toggle("Mix Colours", "The next song's colours spread through the page during a mix.", s.mixAmbient) { v -> edit { it.copy(mixAmbient = v) } }
                     Toggle("Lyrics Word Fill", "Each word lights up as it is sung.", s.lyricMotion) { v -> edit { it.copy(lyricMotion = v) } }
+                    Toggle("Arabic Translation", "A smaller Arabic line under each lyric. Sends the lyrics to Google Translate.", s.translateLyrics) { v -> edit { it.copy(translateLyrics = v) } }
                     Toggle("Lyrics Soft Focus", "Blurs the lines around the one being sung.", s.lyricBlur) { v -> edit { it.copy(lyricBlur = v) } }
                     Toggle("Scrolling Titles", "Long titles glide past instead of being cut short.", s.marquee) { v -> edit { it.copy(marquee = v) } }
                     Toggle("Canvas Videos", "Looping videos behind the player, for the songs that have one.", s.onlineCanvas) { v -> edit { it.copy(onlineCanvas = v) } }

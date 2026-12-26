@@ -206,8 +206,10 @@ fun SpotifyPage(data: PageData) {
     val app = HaloApp.get()
     val lists = load(Unit) { app.spotifyLists() }
     val progress by app.importing.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     InnerPage("Spotify", data) {
         progress?.let { p -> item { ImportCard(p, data) } }
+        item { Pill("Sync Now", null, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) { scope.launch { app.syncSpotify() } } }
         when (lists) {
             Load.Busy -> item { Waiting() }
             is Load.Failed -> item { Trouble(lists.why) }

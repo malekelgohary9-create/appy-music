@@ -49,91 +49,39 @@ import com.halo.music.library.rememberCoverColors
 import com.kyant.shapes.RoundedRectangle
 import kotlin.random.Random
 
-/** One tall card at the top of Home: why it is there, what it is, and what a tap does. */
-private class Pick(val title: String, val reason: String, val about: String, val covers: List<Song>, val open: () -> Unit)
-
-private fun mix(title: String, reason: String, songs: List<Song>) =
-    Pick(title, reason, songs.map { it.artist }.distinct().take(3).joinToString(", "), songs.distinctBy { it.albumId }.take(4)) { play(songs) }
-
-/** Mixes made from what has been played and kept, from the phone and from YouTube Music alike. */
-private fun mixes(catalog: Catalog, user: UserData, online: Boolean): List<Pick> = buildList {
-    // Seeded by the day, so a mix holds still until tomorrow.
-    val day = System.currentTimeMillis() / 86_400_000
-    fun List<Song>.today(salt: Int) = shuffled(Random(day * 31 + salt)).take(50)
-    val every = if (online) catalog.songs + catalog.online else catalog.songs
-    fun known(id: Long) = catalog.byId[id]?.takeIf { online || it.remoteId == null }
-    val favourites = every.filter { it.id in user.favourites }
-    if (favourites.size >= 3) add(mix("Favourites Mix", "Made for You", favourites.today(1)))
-    val heavy = user.plays.entries.sortedByDescending { it.value }.mapNotNull { known(it.key) }.take(40)
-    if (heavy.size >= 4) add(mix("Heavy Rotation", "What you play most", heavy))
-    if (online) user.history.mapNotNull(::known).distinctBy { it.artist.substringBefore(',').trim().lowercase() }.take(3).forEach { song ->
-        add(Pick("${song.artist.substringBefore(',')} Station", "Because you played ${song.artist.substringBefore(',')}", "Songs like ${song.title}", listOf(song)) { HaloApp.get().player.radio(song) })
-    }
-    catalog.genres.entries.sortedByDescending { it.value.size }.take(if (online) 1 else 4).forEachIndexed { i, (genre, songs) -> if (songs.size >= 3) add(mix("$genre Mix", "From your library", songs.today(10 + i))) }
-    val unheard = catalog.songs.filter { it.id !in user.plays }
-    if (unheard.size >= 5) add(mix("Discovery Mix", "Not played yet", unheard.today(2)))
-    if (isEmpty() && catalog.songs.isNotEmpty()) add(mix("Everything Mix", "Your whole library", catalog.songs.today(3)))
-}
-
 @Composable
 fun HomePage(data: PageData) {
     val app = HaloApp.get()
     val catalog = data.catalog
     val online = data.user.settings.online
-    val feed by app.homeFeed.state.collectAsState()
-    val session by app.google.session.collectAsState()
-    LaunchedEffect(online, session) { if (online) app.homeFeed.refresh() }
-    val shelves = if (online) feed.shelves else emptyList()
-    val cards = shelves.filter { it.items.first().song == null }
-    val made = remember(catalog, data.user.favourites, data.user.history.firstOrNull(), online) { mixes(catalog, data.user, online) }
-    val picks = remember(made, cards) {
-        // Two of the listener's own, then one from YouTube Music, and so on until both run out.
-        val theirs = cards.firstOrNull()?.let { shelf -> shelf.items.take(6).map { Pick(it.title, shelf.title, it.subtitle, listOf(it.picture())) { data.nav.open(Route.YouTubeList(it.browseId!!, it.title)) } } }.orEmpty()
-        (0 until maxOf((made.size + 1) / 2, theirs.size)).flatMap { i -> made.drop(i * 2).take(2) + theirs.drop(i).take(1) }.take(12)
-    }
-    val recent = remember(catalog, data.user.history, online) { data.user.history.mapNotNull { catalog.byId[it] }.filter { online || it.remoteId == null }.take(20) }
-    val artists = remember(catalog, data.user.plays) { catalog.artists.sortedByDescending { a -> a.songs.sumOf { (data.user.plays[it.id] ?: 0) * 10 } + a.songs.size }.take(10) }
+    fun known(id: Long) = catalog.byId[id]?.takeIf { online || it.remoteId == null }
+    val playlists = data.user.playlists
+    val recent = remember(catalog, data.user.history, online) { data.user.history.mapNotNull(::known).take(15) }
+    val most = remember(catalog, data.user.plays, online) { data.user.plays.entries.sortedByDescending { it.value }.mapNotNull { known(it.key) }.take(15) }
 
     RootPage("Home", data, Icons.Person) {
-        if (online && data.chosen.updateCheck) item("update") { UpdateCard(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
-        if (!online && catalog.songs.isEmpty()) { item { EmptyLibrary(catalog.loaded, data) }; return@RootPage }
-        if (picks.isEmpty() && online && feed.busy) { item("waiting") { Skeleton() }; return@RootPage }
-        if (picks.isNotEmpty()) item("picks") {
+        if (playlists.isEmpty() && recent.isEmpty() && catalog.songs.isEmpty()) { item { EmptyLibrary(catalog.loaded, data) }; return@RootPage }
+        if (playlists.isNotEmpty()) item("playlists") {
             Column {
-                SectionTitle("Top Picks for You")
-                val row = rememberLazyListState()
-                LazyRow(state = row, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(picks, key = { i, it -> "$i ${it.title}" }) { index, it -> Box(Modifier.appear(index)) { PickCard(it, index, row) } }
-                }
-            }
-        }
-        if (recent.isNotEmpty()) item("recent") {
-            Column {
-                SectionTitle("Recently Played", { data.nav.open(Route.SongsPage(SongKind.RECENT)) })
+                SectionTitle("Your Playlists", { data.nav.open(Route.Playlists) })
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(recent, key = { i, it -> "$i ${it.id}" }) { i, song ->
-                        CoverCard(song, song.title, song.artist, Modifier.appear(i).width(158.dp), onLong = { data.nav.sheet = Sheet.SongMenu(song) }) { play(recent, i) }
+                    itemsIndexed(playlists.sortedByDescending { it.createdAt }, key = { _, it -> it.id }) { _, list ->
+                        val face = list.songs.firstNotNullOfOrNull(catalog.byId::get) ?: app.youtube.online("pl-${list.id}", list.name, "", 0, null)
+                        CoverCard(face, list.name, count(list.songs.size, "song"), Modifier.width(140.dp)) { data.nav.open(Route.PlaylistPage(list.id)) }
                     }
                 }
             }
         }
-        if (online) feedShelves(shelves.drop(if (cards.isNotEmpty() && shelves.first() === cards.first()) 1 else 0), feed, data) { app.homeFeed.refresh(now = true) }
-        if (artists.isNotEmpty()) item("artists") {
-            Column {
-                SectionTitle(if (online) "Artists on This Phone" else "Artists You Have", { data.nav.open(Route.Artists) })
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(artists, key = { _, it -> it.name }) { i, artist -> CoverCard(artist.songs.first(), artist.name, "", Modifier.appear(i).width(118.dp), round = true) { data.nav.open(Route.ArtistPage(artist.name)) } }
-                }
-            }
-        }
-        artists.filter { it.albums.size > 1 }.take(2).forEach { artist ->
-            item("more-${artist.name}") {
-                Column {
-                    SectionTitle("More from ${artist.name}", { data.nav.open(Route.ArtistPage(artist.name)) })
-                    AlbumShelf(artist.albums, data)
-                }
-            }
-        }
+        tracks("Recently Played", recent, data)
+        tracks("Most Played", most, data)
+    }
+}
+
+private fun LazyListScope.tracks(title: String, songs: List<Song>, data: PageData) {
+    if (songs.isEmpty()) return
+    item(title) { SectionTitle(title) }
+    itemsIndexed(songs, key = { _, it -> "$title ${it.id}" }) { i, song ->
+        SongRow(song, { play(songs, i) }, { data.nav.sheet = Sheet.SongMenu(song) }, current = data.now.song?.id == song.id, playing = data.now.playing)
     }
 }
 

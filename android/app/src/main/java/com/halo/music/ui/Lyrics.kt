@@ -12,7 +12,8 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -140,6 +141,11 @@ fun LyricsPane(song: Song, settings: Settings) {
         }
     }
     val lines = lyrics.lines
+    val translated by produceState<List<String>?>(null, lines, settings.translateLyrics, settings.online) {
+        value = null
+        if (settings.translateLyrics && settings.online) value = LyricsTranslator.arabicFor(lines.map { it.text })
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val now by remember(lines) { derivedStateOf { if (!lyrics.timed) -1 else lines.indexOfLast { it.timeMs <= clock.longValue + 120 } } }
     val scroll = rememberLazyListState()
     // A finger on the list holds it still, and for a moment after. The page's own scrolling does not count.
@@ -150,7 +156,7 @@ fun LyricsPane(song: Song, settings: Settings) {
         if (now < 0 || held) return@LaunchedEffect
         val rest = scroll.layoutInfo.viewportSize.height * 0.18f
         val line = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == now }
-        if (line != null) scroll.animateScrollBy(line.offset - rest, tween(620, easing = GLIDE)) else scroll.animateScrollToItem(now, -rest.toInt())
+        if (line != null) scroll.animateScrollBy(line.offset - rest, spring(dampingRatio = 0.86f, stiffness = 90f)) else scroll.animateScrollToItem(now, -rest.toInt())
     }
     val base = if (lyrics.timed) Type.Lyric else Type.Title
     val style = remember(base, settings.lyricSize) { base.copy(fontSize = base.fontSize * settings.lyricSize, lineHeight = base.lineHeight * settings.lyricSize, color = Color.White) }
@@ -160,23 +166,31 @@ fun LyricsPane(song: Song, settings: Settings) {
             val away = if (now < 0) 0 else abs(index - now)
             val active = index == now
             // All three are read while drawing, so a change of line moves layers and lays nothing out again.
-            val focus = animateFloatAsState(if (active || !lyrics.timed) 1f else 0f, tween(420, easing = GLIDE))
+            val focus = animateFloatAsState(if (active || !lyrics.timed) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 140f))
             val fade = animateFloatAsState(if (active || !lyrics.timed) 1f else (0.46f - away * 0.05f).coerceAtLeast(0.16f), tween(360))
             val soft = animateFloatAsState(if (!settings.lyricBlur || held || active || !lyrics.timed) 0f else (away * 1.1f).coerceAtMost(4.4f), tween(420))
             Column(
                 Modifier.fillMaxWidth()
                     .graphicsLayer {
-                        val s = 0.95f + 0.05f * focus.value
+                        val s = 0.91f + 0.09f * focus.value
                         scaleX = s; scaleY = s; transformOrigin = TransformOrigin(0f, 0.5f)
                         // In whole steps: a new blur is only made when it would look different.
                         val r = soft.value.roundToInt().dp.toPx()
                         renderEffect = if (r > 0f) androidx.compose.ui.graphics.BlurEffect(r, r, androidx.compose.ui.graphics.TileMode.Decal) else null
                     }
-                    .then(if (lyrics.timed) Modifier.clickable(null, null) { player.scrubTo(line.timeMs) } else Modifier)
+                    .pointerInput(line, translated, lyrics.timed) {
+                        detectTapGestures(
+                            onTap = { if (lyrics.timed) player.scrubTo(line.timeMs) },
+                            onLongPress = { if (!line.isGap) shareLine(context, song, line.text, translated?.getOrNull(index)) },
+                        )
+                    }
                     .padding(vertical = if (lyrics.timed) 11.dp else 4.dp),
             ) {
                 if (line.isGap) { if (active) GapDots(clock, line.timeMs, lines.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 4_000)) else Box(Modifier.height(8.dp)) }
                 else LyricText(line, clock, style, singing = active && line.isWordSynced && settings.lyricMotion, glow = !settings.autoOptimise || settings.glassMode == 0) { fade.value }
+                translated?.getOrNull(index)?.takeIf { it.isNotBlank() && !it.equals(line.text, true) }?.let {
+                    Label(it, Type.Body, Color.White, Modifier.padding(top = 4.dp).graphicsLayer { alpha = fade.value * 0.75f }, lines = 4)
+                }
                 line.background?.let { Label(it.text, Type.Headline, Color.White, Modifier.padding(top = 4.dp).graphicsLayer { alpha = fade.value * 0.62f }, lines = 4) }
             }
         }
